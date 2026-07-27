@@ -1,0 +1,26 @@
+Security Reporting Dashboard (AKS demo) deployed.
+
+  Release:   {{ .Release.Name }}
+  Namespace: {{ .Release.Namespace }}
+  Image:     {{ .Values.image.repository }}:{{ .Values.image.tag }}
+
+{{- if .Values.ingress.enabled }}
+
+Ingress hosts:
+{{- range .Values.ingress.hosts }}
+  http://{{ .host }}{{ (index .paths 0).path }}
+{{- end }}
+{{- else }}
+
+No ingress configured. Reach the dashboard with a port-forward:
+
+  kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "dashboard.fullname" . }} 8000:{{ .Values.service.port }}
+  curl http://127.0.0.1:8000/healthz
+  # then open http://127.0.0.1:8000/ in a browser
+{{- end }}
+
+This chart always runs the app in demo mode (DEMO_DATA=1, see values.yaml)
+— it is evidence-only and is not wired to a live tenant or Log Analytics
+workspace. Remember: this is a cost-controlled sandbox. Capture your
+evidence (screenshots, `kubectl get all -o wide`) and tear the cluster
+down the same day with ../scripts/teardown.ps1.

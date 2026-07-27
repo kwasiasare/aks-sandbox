@@ -1,0 +1,94 @@
+# Default values for the dashboard chart.
+# Overridden at deploy time by scripts/deploy-demo.ps1 (image.repository,
+# image.tag) — see that script for the real ACR values.
+
+replicaCount: 1
+
+image:
+  # Points at the ACR built by the endpoint-security-dashboard repo's
+  # infra/modules/containerApps.bicep. Replace with your ACR's login
+  # server, e.g. secdashdevacr.azurecr.io/secdash-web.
+  repository: CHANGEME.azurecr.io/secdash-web
+  tag: latest
+  pullPolicy: IfNotPresent
+
+nameOverride: ""
+fullnameOverride: ""
+
+# This chart is evidence-only: the AKS sandbox is never wired to a real
+# Log Analytics workspace or Graph tenant, so the app always runs in demo
+# mode (offline fixture data, no Azure credentials, no live network calls).
+demoMode: "1"
+appTitle: "Security Reporting Dashboard (AKS Demo)"
+
+service:
+  type: ClusterIP
+  port: 80
+  targetPort: 8000
+
+# Off by default — the deploy-demo.ps1 runbook uses `kubectl port-forward`
+# for the demo, which needs no ingress controller or DNS. Flip this on if
+# you've already got an ingress controller (e.g. nginx) installed on the
+# sandbox cluster.
+ingress:
+  enabled: false
+  className: ""
+  annotations: {}
+  hosts:
+    - host: secdash.aks-sandbox.local
+      paths:
+        - path: /
+          pathType: Prefix
+  tls: []
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 128Mi
+  limits:
+    cpu: 250m
+    memory: 256Mi
+
+# Matches app/Dockerfile's non-root uid/gid 1000 in the
+# endpoint-security-dashboard repo.
+podSecurityContext:
+  fsGroup: 1000
+  runAsNonRoot: true
+
+securityContext:
+  runAsNonRoot: true
+  runAsUser: 1000
+  runAsGroup: 1000
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: false
+  capabilities:
+    drop: ["ALL"]
+
+# Both probes hit the app's /healthz route (app/app/main.py in the
+# endpoint-security-dashboard repo) — no auth, no data-source dependency.
+livenessProbe:
+  httpGet:
+    path: /healthz
+    port: http
+  initialDelaySeconds: 10
+  periodSeconds: 30
+  timeoutSeconds: 5
+  failureThreshold: 3
+
+readinessProbe:
+  httpGet:
+    path: /healthz
+    port: http
+  initialDelaySeconds: 5
+  periodSeconds: 10
+  timeoutSeconds: 5
+  failureThreshold: 3
+
+serviceAccount:
+  create: true
+  name: ""
+  annotations: {}
+
+nodeSelector: {}
+tolerations: []
+affinity: {}

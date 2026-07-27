@@ -1,0 +1,17 @@
+apiVersion: v2
+name: dashboard
+description: >-
+  Security Reporting Dashboard (EP-4) — Helm chart for the AKS stretch-goal
+  deployment (EP-5 story 4, aks-sandbox repo). Deploys the same image built
+  and pushed by the endpoint-security-dashboard repo's image.yml pipeline,
+  always in demo mode (this cluster is evidence-only, torn down same day).
+type: application
+version: 0.1.0
+appVersion: "1.0.0"
+home: https://github.com/kwasi-spreadcom/engineering-portfolio
+sources:
+  - https://github.com/kwasi-spreadcom/endpoint-security-dashboard
+keywords:
+  - security
+  - dashboard
+  - aks-sandbox
