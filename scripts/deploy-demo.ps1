@@ -60,6 +60,16 @@ function Assert-Tool {
     }
 }
 
+function Assert-Success {
+    # Native (non-cmdlet) commands like az/kubectl/helm don't raise a
+    # terminating error on failure — $ErrorActionPreference has no effect
+    # on them. Call this immediately after every such call.
+    param([string]$Description)
+    if ($LASTEXITCODE -ne 0) {
+        throw "$Description failed with exit code $LASTEXITCODE."
+    }
+}
+
 Assert-Tool az
 Assert-Tool kubectl
 Assert-Tool helm
@@ -70,6 +80,10 @@ Write-Host "Cost-control rule: tear down the SAME DAY with ./teardown.ps1 after 
 Write-Host ""
 
 $account = az account show --output json | ConvertFrom-Json
+Assert-Success "az account show"
+if (-not $account) {
+    throw "'az account show' returned no account. Are you logged in? Run 'az login' first."
+}
 Write-Host "Subscription: $($account.name) ($($account.id))"
 Write-Host "Target resource group: $ResourceGroupName ($Location)"
 Write-Host "ACR to attach: $AcrName (resource group: $AcrResourceGroupName)"
@@ -83,9 +97,11 @@ if ($confirmation -ne $ResourceGroupName) {
 
 Write-Host "Creating resource group $ResourceGroupName (if it doesn't already exist)..."
 az group create --name $ResourceGroupName --location $Location --output none
+Assert-Success "az group create"
 
 Write-Host "Verifying ACR '$AcrName' exists in '$AcrResourceGroupName'..."
 $acrId = az acr show --name $AcrName --resource-group $AcrResourceGroupName --query id --output tsv
+Assert-Success "az acr show (id)"
 if (-not $acrId) {
     throw "Could not resolve ACR '$AcrName' in resource group '$AcrResourceGroupName'. Deploy the endpoint-security-dashboard repo's infra/main.bicep first."
 }
@@ -101,6 +117,7 @@ az deployment group what-if `
     --resource-group $ResourceGroupName `
     --template-file "$PSScriptRoot/../infra/aks.bicep" `
     --parameters $bicepParams
+Assert-Success "az deployment group what-if"
 
 Write-Host "Deploying infra/aks.bicep (AKS control-plane provisioning typically takes 5-10 minutes)..."
 az deployment group create `
@@ -108,14 +125,18 @@ az deployment group create `
     --template-file "$PSScriptRoot/../infra/aks.bicep" `
     --parameters $bicepParams `
     --output none
+Assert-Success "az deployment group create"
 
 Write-Host "Fetching cluster credentials..."
 az aks get-credentials --resource-group $ResourceGroupName --name $ClusterName --overwrite-existing
+Assert-Success "az aks get-credentials"
 
 Write-Host "Verifying node count (expect exactly 1)..."
 kubectl get nodes -o wide
+Assert-Success "kubectl get nodes"
 
 $acrLoginServer = az acr show --name $AcrName --resource-group $AcrResourceGroupName --query loginServer --output tsv
+Assert-Success "az acr show (loginServer)"
 $imageRepository = "$acrLoginServer/secdash-web"
 
 Write-Host "Deploying the dashboard via Helm (image: ${imageRepository}:${ImageTag})..."
@@ -123,16 +144,29 @@ helm upgrade --install dashboard "$PSScriptRoot/../helm/dashboard" `
     --set image.repository=$imageRepository `
     --set image.tag=$ImageTag `
     --wait --timeout 5m
+if ($LASTEXITCODE -ne 0) {
+    Write-Host "Helm install failed (exit code $LASTEXITCODE). This commonly happens because AKS RBAC role assignments (e.g. the kubelet identity's AcrPull grant just created above, or the current user's cluster role binding) have not finished propagating yet. Waiting 60s and retrying once..." -ForegroundColor Yellow
+    Start-Sleep -Seconds 60
+    helm upgrade --install dashboard "$PSScriptRoot/../helm/dashboard" `
+        --set image.repository=$imageRepository `
+        --set image.tag=$ImageTag `
+        --wait --timeout 5m
+    Assert-Success "helm upgrade --install (retry after RBAC propagation wait)"
+}
 
 Write-Host ""
 Write-Host "== Evidence capture ==" -ForegroundColor Cyan
 $evidenceDir = Join-Path "$PSScriptRoot/../evidence" (Get-Date -Format 'yyyy-MM-dd')
 New-Item -ItemType Directory -Force -Path $evidenceDir | Out-Null
 
-kubectl get all -o wide | Out-File "$evidenceDir/kubectl-get-all.txt"
-kubectl get pods -o yaml | Out-File "$evidenceDir/pods.yaml"
-helm list --all-namespaces | Out-File "$evidenceDir/helm-list.txt"
-az aks show --resource-group $ResourceGroupName --name $ClusterName --output json | Out-File "$evidenceDir/aks-show.json"
+kubectl get all -o wide | Out-File -Encoding utf8 "$evidenceDir/kubectl-get-all.txt"
+Assert-Success "kubectl get all"
+kubectl get pods -o yaml | Out-File -Encoding utf8 "$evidenceDir/pods.yaml"
+Assert-Success "kubectl get pods -o yaml"
+helm list --all-namespaces | Out-File -Encoding utf8 "$evidenceDir/helm-list.txt"
+Assert-Success "helm list"
+az aks show --resource-group $ResourceGroupName --name $ClusterName --output json | Out-File -Encoding utf8 "$evidenceDir/aks-show.json"
+Assert-Success "az aks show"
 
 Write-Host "Evidence written to $evidenceDir" -ForegroundColor Green
 Write-Host ""

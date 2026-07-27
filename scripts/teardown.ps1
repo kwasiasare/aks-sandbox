@@ -15,21 +15,44 @@
 .PARAMETER ResourceGroupName
     The resource group to delete (the one passed to deploy-demo.ps1).
 
+.PARAMETER NoWait
+    Escape hatch: fire the delete and return immediately instead of
+    polling for completion. If you use this, YOU are responsible for
+    verifying the delete actually finished and billing has stopped -
+    run `az group exists --name <rg>` yourself until it prints 'false'.
+
+.PARAMETER TimeoutMinutes
+    How long to poll for deletion to complete before giving up and
+    exiting non-zero (default 20). Ignored when -NoWait is used.
+
 .EXAMPLE
     ./scripts/teardown.ps1 -ResourceGroupName rg-aks-sandbox
 #>
 [CmdletBinding()]
 param(
-    [Parameter(Mandatory)] [string]$ResourceGroupName
+    [Parameter(Mandatory)] [string]$ResourceGroupName,
+    [switch]$NoWait,
+    [int]$TimeoutMinutes = 20
 )
 
 $ErrorActionPreference = "Stop"
+
+function Assert-Success {
+    # Native (non-cmdlet) commands like az don't raise a terminating
+    # error on failure - $ErrorActionPreference has no effect on them.
+    # Call this immediately after every such call.
+    param([string]$Description)
+    if ($LASTEXITCODE -ne 0) {
+        throw "$Description failed with exit code $LASTEXITCODE."
+    }
+}
 
 if (-not (Get-Command az -ErrorAction SilentlyContinue)) {
     throw "'az' is required on PATH but was not found."
 }
 
 $exists = az group exists --name $ResourceGroupName
+Assert-Success "az group exists"
 if ($exists -ne "true") {
     Write-Host "Resource group '$ResourceGroupName' does not exist (already torn down?). Nothing to do." -ForegroundColor Yellow
     exit 0
@@ -48,10 +71,37 @@ if ($confirmation -ne $confirmationPhrase) {
     exit 1
 }
 
-Write-Host "Deleting resource group $ResourceGroupName..."
+Write-Host "Starting deletion of resource group $ResourceGroupName..."
 az group delete --name $ResourceGroupName --yes --no-wait
+Assert-Success "az group delete"
+
+if ($NoWait) {
+    Write-Host ""
+    Write-Warning "Deletion started in the background but NOT verified by this script (-NoWait was used). You must verify completion - and that billing has stopped - yourself: poll 'az group exists --name $ResourceGroupName' until it prints 'false'."
+    exit 0
+}
+
+Write-Host "Waiting for deletion to complete (timeout: $TimeoutMinutes minutes)..."
+$deadline = (Get-Date).AddMinutes($TimeoutMinutes)
+$stillExists = $true
+while ((Get-Date) -lt $deadline) {
+    Start-Sleep -Seconds 15
+    $exists = az group exists --name $ResourceGroupName
+    Assert-Success "az group exists"
+    if ($exists -ne "true") {
+        $stillExists = $false
+        break
+    }
+    $minutesLeft = [math]::Round(($deadline - (Get-Date)).TotalMinutes, 1)
+    Write-Host "  ...still deleting ($minutesLeft min left before timeout)"
+}
+
+if ($stillExists) {
+    Write-Host ""
+    Write-Host "Resource group '$ResourceGroupName' still exists after $TimeoutMinutes minutes." -ForegroundColor Red
+    Write-Host "Deletion may still be in progress in Azure - re-run this script, or check 'az group exists --name $ResourceGroupName' / the portal yourself before assuming billing has stopped." -ForegroundColor Red
+    exit 1
+}
 
 Write-Host ""
-Write-Host "Deletion started in the background (--no-wait). Verify completion with:" -ForegroundColor Green
-Write-Host "  az group exists --name $ResourceGroupName" -ForegroundColor Green
-Write-Host "It should print 'false' once the delete finishes (typically 5-15 minutes for an AKS resource group)." -ForegroundColor Green
+Write-Host "Resource group '$ResourceGroupName' deleted. Billing for its resources has stopped." -ForegroundColor Green
