@@ -70,10 +70,11 @@ resource aks 'Microsoft.ContainerService/managedClusters@2023-10-01' = {
       // Azure CNI overlay: pod IPs come from an overlay address space
       // rather than consuming VNet IPs 1:1 — the right default for a
       // small/throwaway cluster where you don't want to pre-plan a large
-      // pod subnet.
+      // pod subnet. networkPolicy is deliberately omitted rather than
+      // set to 'none' - its accepted values are API-version sensitive,
+      // and no NetworkPolicy enforcement is needed for a single-pod demo.
       networkPlugin: 'azure'
       networkPluginMode: 'overlay'
-      networkPolicy: 'none'
       loadBalancerSku: 'standard'
     }
     enableRBAC: true
