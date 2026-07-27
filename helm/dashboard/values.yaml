@@ -9,7 +9,10 @@ image:
   # infra/modules/containerApps.bicep. Replace with your ACR's login
   # server, e.g. secdashdevacr.azurecr.io/secdash-web.
   repository: CHANGEME.azurecr.io/secdash-web
-  tag: latest
+  # Empty by default - the template falls back to .Chart.AppVersion so a
+  # bare `helm install` without --set image.tag doesn't silently pull
+  # `:latest`. deploy-demo.ps1 always overrides this explicitly anyway.
+  tag: ""
   pullPolicy: IfNotPresent
 
 nameOverride: ""
@@ -54,15 +57,25 @@ resources:
 podSecurityContext:
   fsGroup: 1000
   runAsNonRoot: true
+  seccompProfile:
+    type: RuntimeDefault
 
 securityContext:
   runAsNonRoot: true
   runAsUser: 1000
   runAsGroup: 1000
   allowPrivilegeEscalation: false
-  readOnlyRootFilesystem: false
+  # Safe with this image: PYTHONDONTWRITEBYTECODE is set in
+  # app/Dockerfile so Python never writes .pyc files, and the app has no
+  # other on-disk write path. An emptyDir is still mounted at /tmp below
+  # in case any dependency falls back to writing there.
+  readOnlyRootFilesystem: true
   capabilities:
     drop: ["ALL"]
+
+# No ServiceAccount token is needed - the app never talks to the
+# Kubernetes API (demo mode only, no in-cluster client).
+automountServiceAccountToken: false
 
 # Both probes hit the app's /healthz route (app/app/main.py in the
 # endpoint-security-dashboard repo) — no auth, no data-source dependency.

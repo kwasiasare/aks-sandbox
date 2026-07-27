@@ -42,31 +42,40 @@ Standard chart layout: `Chart.yaml`, `values.yaml`, and templates for a
 `Deployment`, `Service`, optional `Ingress` (off by default — the runbook
 below uses `kubectl port-forward` instead), and a `ServiceAccount`.
 
-- **Image**: `values.yaml`'s `image.repository`/`image.tag` point at a
-  placeholder (`CHANGEME.azurecr.io/secdash-web`) — `deploy-demo.ps1`
-  overrides both with `--set` at deploy time, resolved from the real ACR
-  via `az acr show`.
+- **Image**: `values.yaml`'s `image.repository` points at a placeholder
+  (`CHANGEME.azurecr.io/secdash-web`); `image.tag` defaults to `""` and
+  the template falls back to `.Chart.AppVersion` so a bare `helm install`
+  never silently pulls `:latest`. `deploy-demo.ps1` overrides both with
+  `--set` at deploy time, resolved from the real ACR via `az acr show`.
 - **Resource limits**: requests `100m`/`128Mi`, limits `250m`/`256Mi` — the
   same FastAPI app the security-dashboard repo runs on App Service/ACA, so
   its resource footprint is already known from that build.
 - **`securityContext`**: `runAsNonRoot: true`, `runAsUser`/`runAsGroup:
   1000` (matches `app/Dockerfile`'s non-root `appuser` in the
   security-dashboard repo exactly), `allowPrivilegeEscalation: false`,
-  all Linux capabilities dropped.
+  `readOnlyRootFilesystem: true` (safe here because `app/Dockerfile` sets
+  `PYTHONDONTWRITEBYTECODE` and the app has no other on-disk write path —
+  an `emptyDir` is still mounted at `/tmp` as a defensive fallback), all
+  Linux capabilities dropped, pod-level `seccompProfile: RuntimeDefault`,
+  and `automountServiceAccountToken: false` (the app never calls the
+  Kubernetes API).
 - **Probes**: liveness + readiness both hit `/healthz` (the same
   dependency-free route added to the app for the container HEALTHCHECK).
 - **Demo mode is hard-coded on** (`values.yaml`'s `demoMode: "1"`) — this
   sandbox is never wired to a real Log Analytics workspace or Graph
   tenant, so there's no live-data path to accidentally expose.
 
-**Not linted**: `helm` was not available in this build environment (`helm
-version` → command not found). The chart was written and reviewed by hand
-against the standard `helm create` scaffold shape (this is deliberately
-the same `_helpers.tpl` structure Helm's own chart generator produces) and
-its Go template syntax cross-checked line by line, but **run `helm lint
-helm/dashboard` and `helm template helm/dashboard` yourself before your
-first real deploy** — that's the one verification step this build
-couldn't do.
+**Not linted — you must run this yourself before your first demo**:
+`helm` was not available in this build environment (`helm version` →
+command not found), so `helm lint helm/dashboard` and `helm template
+helm/dashboard` could not be run here. The chart was written and reviewed
+by hand against the standard `helm create` scaffold shape (this is
+deliberately the same `_helpers.tpl` structure Helm's own chart generator
+produces) and its Go template syntax cross-checked line by line, but that
+is not a substitute for actually running the linter. **Do not run
+`deploy-demo.ps1` for the first time without first running `helm lint
+helm/dashboard` and `helm template helm/dashboard` locally and reviewing
+the rendered output.**
 
 ## Infra (`infra/aks.bicep`)
 
@@ -147,9 +156,11 @@ they call.
   this down doesn't affect the ACA deployment or the image registry.
 - If a deploy is interrupted or you lose track of whether the cluster is
   still running, `az group exists --name <rg>` is the fastest way to
-  check, and `az group delete --name <rg> --yes` (no `--no-wait`, if you
-  want to block until it's actually gone) is the cleanup command either
-  script ultimately runs.
+  check. `teardown.ps1` polls this itself (default timeout 20 minutes,
+  `-TimeoutMinutes` to change it) and exits non-zero if the group still
+  exists when the timeout is reached, so a clean exit means the delete
+  actually finished. Use `-NoWait` only if you want to fire the delete
+  and verify completion yourself.
 
 ## TODOs for the user
 
